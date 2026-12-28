@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>クリスタルダイス</title>
+<meta name="claude:search" content="光る立体サイコロを放り投げて遊ぶ3Dサイコロツール。面の数を2から1000まで変えられ、最大6個を同時に振り、合計と履歴を確認できる。3Dダイスローラー、TRPGダイス。">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;color-scheme:dark;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:inherit}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 30%,#33237a,#14103a 45%,#090720);color:#eef0ff;font-family:"Chakra Petch",sans-serif;display:flex;flex-direction:column;align-items:center;gap:12px;padding:14px}
+h1{position:relative;margin:0;font-size:1.3rem;letter-spacing:.08em;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+#die{touch-action:none;-webkit-touch-callout:none}
+#name{position:relative}
+h1{min-width:10em;text-align:center}
+#dot{position:absolute;left:100%;bottom:0;visibility:hidden;color:#ffffff1f}
+.head{display:flex;align-items:center;gap:18px}
+.head button{border:0;background:none;padding:8px;touch-action:manipulation}
+#stage{width:min(100%,640px);height:380px;cursor:pointer}
+#total{font-size:1.6rem;min-height:2rem;font-weight:700;text-shadow:0 0 12px #5ef2ff}
+.row{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;max-width:440px}
+button,input{font:600 1rem "Chakra Petch",sans-serif;color:#eef0ff;background:#ffffff0f;border:1px solid #8f86ff66;border-radius:8px;padding:8px 12px;cursor:pointer}
+button[aria-pressed=true]{background:#5ef2ff;color:#090720}
+button:focus-visible,input:focus-visible{outline:2px solid #ffd76a;outline-offset:2px}
+input{width:90px;text-align:center}
+#roll{width:min(100%,440px);font-size:1.4rem;padding:14px;border:0;color:#090720;background:linear-gradient(90deg,#5ef2ff,#b56cff)}
+#roll:disabled{opacity:.6}
+#roll{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none}
+#log{margin:0;padding:0;list-style:none;color:#a9a8d8;font-size:.9rem;text-align:center;line-height:1.8}
+#statbox{width:min(100%,440px);text-align:center}
+#statbox summary{cursor:pointer;padding:6px}
+#sum{margin:8px 0;line-height:1.7}
+#dist{max-height:260px;overflow-y:auto;margin-bottom:10px;font-size:.9rem}
+.bar{display:grid;grid-template-columns:3.5em 1fr 8em;gap:8px;align-items:center;text-align:right}
+.bar i{display:block;height:8px;border-radius:4px;background:#ffffffb0}
+#stage{position:relative}
+#hint{position:absolute;top:4px;left:0;right:0;pointer-events:none;text-align:center;font-weight:700;letter-spacing:.35em;text-indent:.35em;text-shadow:0 0 10px #000a;opacity:.85}
+#hint span{display:block;font-size:.8rem}
+#hint{animation:nudge 1s ease-in-out infinite}
+@keyframes nudge{50%{transform:translateY(5px)}}
+@media(prefers-reduced-motion:reduce){#hint{animation:none}}
+#roll{letter-spacing:.4em;text-indent:.4em;border-radius:40px}
+body.full .row,body.full #statbox,body.full #log{display:none}
+body.full #stage{width:100%;height:calc(100vh - 250px);height:calc(100dvh - 250px);min-height:200px}
+</style>
+</head>
+<body>
+<div class="head"><button id="prev" aria-label="前のダイス色">◀</button><h1><span id="name"><span id="pre">クリスタル</span><span id="die">ダイス</span><span id="dot" aria-hidden="true">.</span></span></h1><button id="next" aria-label="次のダイス色">▶</button></div>
+<div id="stage" title="押して回し、離して投げる"><div id="hint">HOLD<span>▼</span></div></div>
+<div id="total" aria-live="polite"></div>
+<div class="row" id="presets"></div>
+<div class="row"><label for="faces">目の数</label><input id="faces" type="number" min="2" max="1000" value="6"></div>
+<div class="row">個数 <button id="minus" aria-label="1個減らす">−</button><b id="count">2</b><button id="plus" aria-label="1個増やす">＋</button></div>
+<button id="roll">HOLD</button>
+<div class="row2"><button id="mute"></button> <button id="full">⛶ 全画面</button></div>
+<details id="statbox"><summary>集計を見る</summary>
+  <div id="sum"></div><div id="dist"></div><button id="clear">集計をリセット</button></details>
+<ul id="log"></ul>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),V=THREE.Vector3,Q=THREE.Quaternion;
+const THEMES=[
+ {name:"クリスタル",die:0x4b5cf0,glow:0x1b1150,spec:0xffffff,shine:90,edge:0xdffcff,ink:"#fff",line:"#1b1150",bg:"radial-gradient(ellipse at 50% 30%,#33237a,#14103a 45%,#090720)"},
+ {name:"白×緑",die:0xded8dc,glow:0x343038,spec:0x9999aa,shine:35,edge:0xfff2f8,ink:"#141414",line:"#fff",one:"#d0101c",bg:"radial-gradient(ellipse at 50% 30%,#1f8a4c,#0d5a30 55%,#06301a)"},
+ {name:"金",die:0xd4a017,glow:0x3a2600,spec:0xfff1a8,shine:45,edge:0xffe58a,ink:"#2a1700",line:"#ffe9a0",bg:"radial-gradient(ellipse at 50% 30%,#25252a,#101013 55%,#030304)"},
+ {name:"黒×赤",die:0x17171a,glow:0x050505,spec:0x999999,shine:70,edge:0x77777f,ink:"#fff",line:"#000",bg:"radial-gradient(ellipse at 50% 30%,#b3141f,#6e0a12 55%,#2a0306)"},
+ {name:"シルバー",die:0xaab2bd,glow:0x1c2026,spec:0xffffff,shine:35,edge:0xf4f8ff,ink:"#101826",line:"#e8eef6",bg:"radial-gradient(ellipse at 50% 30%,#1d5566,#0c2a36 55%,#041016)"},
+ {name:"ミラー",die:0xffffff,glow:0x111111,spec:0xffffff,shine:120,edge:0xffffff,ink:"#0b0d14",line:"#fff",bg:"radial-gradient(ellipse at 50% 30%,#4a4f7a,#1a1d38 55%,#070814)"}];
+let theme=0;try{theme=+localStorage.getItem("diceTheme")||0}catch(e){}
+if(!THEMES[theme])theme=0;
+let faces=6,count=2,dice=[],busy=false,spinning=false,spinId=0;
+const holdPos=i=>new V((i%2?1:-1)*(count>6&&Math.floor(i/2)%2?1.1:3),2.5+Math.floor(i/(count>6?4:2))*1.4,2.5);
+// 1回目の操作：宙に浮かせて回す
+function mode(m){
+  $("roll").textContent=m==="release"?"RELEASE":"HOLD";
+  $("hint").innerHTML=m==="fly"?"":m==="release"?"RELEASE<span>▲</span>":"HOLD<span>▼</span>";
+}
+function startSpin(){
+  spinning=true;const id=++spinId;
+  mode("release");$("total").textContent="";
+  build(Array(count).fill(faces===2?1:faces));
+  const t0=performance.now();let tick=0;
+  (function loop(now){
+    if(!spinning||id!==spinId)return;
+    const t=(now-t0)/1000,speed=Math.min(1,.2+t);
+    if(now-tick>110){tick=now;snd("spin")}
+    dice.forEach((d,i)=>{
+      d.mesh.position.copy(holdPos(i));d.mesh.position.y+=Math.sin(t*5+i)*.2;
+      if(faces===2)d.mesh.rotateOnAxis(new V(1,0,0),.8*speed);
+      else d.mesh.rotateOnAxis(new V(1,i%2?-1:1,.5).normalize(),.3*speed);
+    });
+    render();requestAnimationFrame(loop);
+  })(t0);
+}
+const rand=n=>{const a=new Uint32Array(1),lim=4294967296-4294967296%n;do crypto.getRandomValues(a);while(a[0]>=lim);return a[0]%n+1};
+const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(40,1,.1,100);
+const gl=new THREE.WebGLRenderer({antialias:true,alpha:true});
+gl.setPixelRatio(Math.min(devicePixelRatio,2));gl.shadowMap.enabled=true;$("stage").append(gl.domElement);
+scene.add(new THREE.AmbientLight(0x8880ff,.6));
+const sun=new THREE.DirectionalLight(0xffffff,.8);sun.position.set(-4,10,3);sun.castShadow=true;
+Object.assign(sun.shadow.camera,{left:-8,right:8,top:8,bottom:-8});scene.add(sun);
+const rim=new THREE.PointLight(0x5ef2ff,1,30);rim.position.set(5,3,-4);scene.add(rim);
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(60,60),new THREE.ShadowMaterial({opacity:.5}));
+floor.rotation.x=-Math.PI/2;floor.receiveShadow=true;floor.material.depthWrite=false;floor.renderOrder=3;scene.add(floor);
+function resize(){const w=$("stage").clientWidth,h=$("stage").clientHeight;gl.setSize(w,h);cam.aspect=w/h;
+  const k=Math.max(1,1/cam.aspect)*(count>6?1.2:1);cam.position.set(0,(theme===5?8.8:11)*k,(theme===5?8.6:6)*k);cam.lookAt(0,0,0);cam.updateProjectionMatrix();render()}
+// ミラーの時だけ、床下に上下反転した半透明のサイコロを置いて映り込みに見せる
+const ghosts=new THREE.Group();scene.add(ghosts);let ghostFor;
+function render(){
+  if(ghostFor!==dice){ghostFor=dice;ghosts.clear();
+    if(theme===5)dice.forEach(d=>{const g=d.mesh.clone();
+      g.traverse(o=>{o.castShadow=false;if(o.material){o.material=o.material.clone();o.material.transparent=true;o.material.opacity=.38;o.material.depthWrite=o===g;o.renderOrder=o===g?1:2}});
+      g.matrixAutoUpdate=false;g.userData={src:d.mesh};ghosts.add(g)});
+  }
+  ghosts.children.forEach(g=>{const m=g.userData.src;m.updateMatrix();g.matrix.makeScale(1,-1,1).multiply(m.matrix);g.matrixWorldNeedsUpdate=true});
+  gl.render(scene,cam);
+}
+function geometry(){
+  if(faces===2)return new THREE.CylinderGeometry(1.15,1.15,.12,32);
+  if(faces===6)return new THREE.BoxGeometry(1.5,1.5,1.5);
+  if(faces===4||faces===8)return new THREE.OctahedronGeometry(1.25);
+  if(faces===10)return new THREE.LatheGeometry([new THREE.Vector2(0,-1.2),new THREE.Vector2(1.15,0),new THREE.Vector2(0,1.2)],5);
+  if(faces===12)return new THREE.DodecahedronGeometry(1.15);
+  return new THREE.IcosahedronGeometry(1.2);
+}
+// 同じ向きの三角形をまとめて「面」にする
+function faceList(g){
+  const t=g.index?g.toNonIndexed():g,p=t.attributes.position,list=[];
+  for(let i=0;i<p.count;i+=3){
+    const v=[0,1,2].map(j=>new V().fromBufferAttribute(p,i+j));
+    const n=v[1].clone().sub(v[0]).cross(v[2].clone().sub(v[0]));
+    if(n.length()<1e-4)continue;n.normalize();if(n.dot(v[0])<0)n.negate();
+    let f=list.find(f=>f.n.dot(n)>.99);
+    if(!f)list.push(f={n,pts:[]});
+    v.forEach(a=>{if(!f.pts.some(b=>a.distanceTo(b)<.01))f.pts.push(a)});
+  }
+  list.forEach(f=>{
+    f.c=f.pts.reduce((s,a)=>s.add(a),new V()).divideScalar(f.pts.length);
+    const ref=faces===10?f.pts.find(a=>Math.abs(a.y)>1).clone().sub(f.c):faces===6&&Math.abs(f.n.y)>.9?new V(0,0,-1):f.pts.length===4?new V(0,1,0):f.pts[0].clone().sub(f.c);
+    f.up=ref.addScaledVector(f.n,-ref.dot(f.n)).normalize();
+  });
+  return list;
+}
+function nm(v){return faces===2?(v===1?"表":"裏"):v}
+const cache={};
+function label(v){
+  const T=THEMES[theme],key=theme+(faces===6?"p":faces===2?"c":"n")+v;if(cache[key])return cache[key];
+  const c=document.createElement("canvas");c.width=c.height=128;const x=c.getContext("2d");x.fillStyle=faces===6&&v===1&&T.one||T.ink;
+  if(theme===5){x.shadowColor="#fff";x.shadowBlur=16}
+  if(faces===2){ // 表は王冠、裏は縁の輪だけ
+    x.strokeStyle=T.ink;x.lineWidth=5;x.beginPath();x.arc(64,64,58,0,7);x.stroke();
+    if(v===1){x.beginPath();[[32,80],[27,44],[48,60],[64,34],[80,60],[101,44],[96,80]].forEach(([a,b])=>x.lineTo(a,b));x.closePath();x.rect(32,86,64,10);x.fill();
+      [[27,40],[64,29],[101,40]].forEach(([a,b])=>{x.beginPath();x.arc(a,b,6,0,7);x.fill()})}
+    return cache[key]=new THREE.CanvasTexture(c);
+  }
+  if(faces===6){const P={1:[4],2:[0,8],3:[0,4,8],4:[0,2,6,8],5:[0,2,4,6,8],6:[0,2,3,5,6,8]};
+    P[v].forEach(i=>{x.beginPath();x.arc(26+i%3*38,26+Math.floor(i/3)*38,v===1?22:14,0,7);x.fill()})}
+  else{x.font=`700 ${v>999?52:v>99?66:82}px "Chakra Petch",sans-serif`;x.textAlign="center";x.textBaseline="middle";x.lineWidth=10;x.strokeStyle=T.line;
+    const s=faces===2?nm(v):String(v)+(v===6||v===9?".":"");x.strokeText(s,64,68);x.fillText(s,64,68)}
+  return cache[key]=new THREE.CanvasTexture(c);
+}
+// 真珠の輝き：見る角度と場所で、淡い虹色とふちの光沢が変わる
+function pearl(sh){
+  sh.vertexShader="varying vec3 vP;\n"+sh.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\nvP=position;");
+  sh.fragmentShader="varying vec3 vP;\n"+sh.fragmentShader.replace("#include <dithering_fragment>",`#include <dithering_fragment>
+    float facing=abs(dot(normalize(vViewPosition),normal));
+    float hue=facing*1.4+vP.x*.45+vP.y*.35+sin(vP.z*2.5+vP.x*1.7)*.2;
+    gl_FragColor.rgb+=cos(6.2832*(hue+vec3(0.,.33,.67)))*.11;
+    gl_FragColor.rgb+=vec3(1.,.9,.96)*pow(1.-facing,2.)*.45+vec3(.14)*pow(max(0.,1.-length(vP-vec3(-.3,.5,.4))),2.);`);
+}
+// 映り込み用の景色（空・地面・照明の帯）をその場で描く
+let envTex;
+function mirrorEnv(){
+  if(envTex)return envTex;
+  const tints=["#ff7ac8","#5ef2ff","#ffffff","#1a1030","#ffd76a","#7d7bff"];
+  envTex=new THREE.CubeTexture(tints.map((col,i)=>{const c=document.createElement("canvas");c.width=c.height=128;const x=c.getContext("2d");
+    const g=x.createLinearGradient(0,0,128,128);g.addColorStop(0,"#fff");g.addColorStop(.35,col);g.addColorStop(.7,"#59628a");g.addColorStop(1,"#c8d4e8");
+    x.fillStyle=g;x.fillRect(0,0,128,128);x.fillStyle="#fff";x.fillRect(20+i*9,0,12,128);x.fillRect(0,88-i*7,128,6);return c}));
+  envTex.needsUpdate=true;return envTex;
+}
+function makeDie(result){
+  const g=geometry(),mesh=new THREE.Mesh(g,new THREE.MeshPhongMaterial({color:THEMES[theme].die,emissive:THEMES[theme].glow,specular:THEMES[theme].spec,shininess:THEMES[theme].shine,flatShading:true,side:THREE.DoubleSide}));
+  mesh.castShadow=true;
+  if(theme===5)Object.assign(mesh.material,{envMap:mirrorEnv(),combine:THREE.MixOperation,reflectivity:.6});
+  if(theme===1)mesh.material.onBeforeCompile=pearl;
+  mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(g,faces===2?30:1),new THREE.LineBasicMaterial({color:THEMES[theme].edge})));
+  const list=faces===2?[1,-1].map(y=>({n:new V(0,y,0),c:new V(0,.06*y,0),up:new V(0,0,-y),pts:[]})):faceList(g),std=[2,4,6,8,10,12,20].includes(faces);
+  const win=std?result-1:0,size={2:1.8,4:.8,6:1.1,8:.8,10:.62,12:.8}[faces]||.7;
+  list.forEach((f,i)=>{
+    const v=std?i%faces+1:(i===win?result:rand(faces));
+    const m=new THREE.Mesh(new THREE.PlaneGeometry(size,size),new THREE.MeshBasicMaterial({map:label(v),transparent:true,depthWrite:false}));
+    const right=f.up.clone().cross(f.n);
+    m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right,f.up,f.n));
+    m.position.copy(f.c).addScaledVector(f.n,.01);mesh.add(m);
+  });
+  // 当たりの面が真上を向く最終姿勢
+  const f=list[win],from=new THREE.Matrix4().makeBasis(f.up.clone().cross(f.n),f.up,f.n);
+  const to=new THREE.Matrix4().makeBasis(new V(1,0,0),new V(0,0,-1),new V(0,1,0));
+  const end=new Q().setFromRotationMatrix(to.multiply(from.transpose()));
+  const p=g.attributes.position;let low=0;
+  for(let i=0;i<p.count;i++)low=Math.min(low,new V().fromBufferAttribute(p,i).applyQuaternion(end).y);
+  return {mesh,end,h:-low,list,win};
+}
+function build(values){
+  dice.forEach(d=>scene.remove(d.mesh));
+  const c=count>6?4:3,cols=Math.min(count,c),rows=Math.ceil(count/c);
+  dice=values.map((v,i)=>{
+    const d=makeDie(v);
+    d.to=new V((i%c-(Math.min(cols,count-Math.floor(i/c)*c)-1)/2)*2.3+(Math.random()-.5)*.4,d.h,(Math.floor(i/c)-(rows-1)/2)*2.3+(Math.random()-.5)*.4);
+    d.mesh.position.copy(d.to);d.mesh.quaternion.copy(d.end);scene.add(d.mesh);return d;
+  });
+  render();
+}
+function throwDice(){
+  if(busy)return;
+  const typed=Math.min(1000,Math.max(2,Math.floor($("faces").value)||6));
+  if(typed!==faces)setFaces(typed);
+  if(!spinning){cheat=0;startSpin();return}
+  spinning=false;mode("hold");
+  mode("fly");busy=true;snd("throw");$("roll").disabled=true;$("total").textContent="…";
+  const fix=Math.min(cheat,faces);cheat=0;
+  const values=Array.from({length:count},()=>fix||rand(faces));const held=dice.map(d=>d.mesh.quaternion.clone());build(values);
+  const jitter=a=>(Math.random()-.5)*a;
+  dice.forEach((d,i)=>{const side=i%2?1:-1;
+    d.mesh.position.copy(holdPos(i));
+    d.vel=new V(-side*(6+jitter(3)),2+jitter(2),-5+jitter(3));
+    d.w=new V(jitter(30),jitter(30),jitter(30));
+    if(faces===2){d.vel.x*=.55;d.vel.z*=.55;d.vel.y=16+jitter(2);d.w.set(30+jitter(8),jitter(2),jitter(4))}});
+  // 先に動きを計算して、上を向く面に出目が来るよう数字を配置してから再生する
+  const dt=1/120,frames=[],hits=[];
+  dice.forEach((d,n)=>{if(held[n])d.mesh.quaternion.copy(held[n])});
+  for(let f=0,still=0;f<840&&still<40;f++){const ev=[];step(f*dt,dt,ev);hits.push(ev);
+    frames.push(dice.map(d=>({p:d.mesh.position.clone(),q:d.mesh.quaternion.clone()})));
+    still=f>180&&dice.every(d=>d.vel.length()<.3&&d.w.length()<.3&&(faces!==2||Math.abs(new V(0,1,0).applyQuaternion(d.mesh.quaternion).y)>.995))?still+1:0}
+  dice.forEach((d,n)=>{const q=frames[frames.length-1][n].q;
+    const top=d.list.reduce((a,b)=>b.n.clone().applyQuaternion(q).y>a.n.clone().applyQuaternion(q).y?b:a);
+    d.fix=new Q().setFromRotationMatrix(basis(top).multiply(basis(d.list[d.win]).transpose()))});
+  const start=performance.now();let shown=0;
+  (function frame(now){
+    const f=Math.min(frames.length-1,Math.max(0,Math.floor((now-start)/1000/dt)));
+    for(;shown<=f;shown++)hits[shown].forEach(h=>{if(h.floor)return snd("land",h.floor);burst(h.at,h.power);snd("hit",h.power)});
+    dice.forEach((d,n)=>{d.mesh.position.copy(frames[f][n].p);d.mesh.quaternion.copy(frames[f][n].q).multiply(d.fix)});
+    moveSparks();render();
+    if(f<frames.length-1||sparks.length)return requestAnimationFrame(frame);
+    const sum=values.reduce((a,b)=>a+b,0);
+    $("total").textContent=faces===2?(count>1?`表 ${values.filter(v=>v===1).length}枚　裏 ${values.filter(v=>v===2).length}枚`:nm(values[0])):(count>1?"合計 ":"出た目 ")+sum;
+    const li=document.createElement("li");li.textContent=faces===2?`コイン：${values.map(nm).join("・")}`:`${count}D${faces}：${values.join(" + ")}${count>1?" = "+sum:""}`;
+    record(values);$("log").prepend(li);while($("log").children.length>8)$("log").lastChild.remove();
+    busy=false;$("roll").disabled=false;mode("hold");
+  })(start);
+}
+let sparks=[];
+const sparkGeo=new THREE.SphereGeometry(.07,6,6);
+function burst(at,power){
+  for(let i=0;i<Math.min(14,power*2);i++){
+    const m=new THREE.Mesh(sparkGeo,new THREE.MeshBasicMaterial({color:i%2?0xffd76a:0x5ef2ff,transparent:true}));
+    m.position.copy(at);scene.add(m);
+    sparks.push({m,life:1,v:new V(Math.random()-.5,Math.random()-.2,Math.random()-.5).multiplyScalar(.3)});
+  }
+}
+function moveSparks(){
+  sparks=sparks.filter(s=>{s.m.position.add(s.v);s.v.y-=.008;s.life-=.05;s.m.material.opacity=s.life;
+    if(s.life>0)return true;scene.remove(s.m);s.m.material.dispose();return false});
+}
+// 重力・床・壁・サイコロ同士の衝突
+function basis(f){return new THREE.Matrix4().makeBasis(f.up.clone().cross(f.n),f.up,f.n)}
+// 角が床に当たる衝撃と摩擦だけで転がして止める
+function step(t,dt,ev){
+  const I=.45,up=new V(0,1,0);
+  dice.forEach(d=>{const p=d.mesh.position,v=d.vel,w=d.w;
+    if(!d.verts){const a=d.mesh.geometry.attributes.position;d.verts=[];
+      for(let i=0;i<a.count;i++){const u=new V().fromBufferAttribute(a,i);if(!d.verts.some(o=>o.distanceTo(u)<.01))d.verts.push(u)}}
+    v.y-=(faces===2?48:25)*dt;p.addScaledVector(v,dt);
+    const s=w.length();
+    if(s>.001)d.mesh.quaternion.premultiply(new Q().setFromAxisAngle(w.clone().divideScalar(s),s*dt));
+    const touch=[];let pen=0;
+    d.verts.forEach(u=>{const r=u.clone().applyQuaternion(d.mesh.quaternion),depth=-(p.y+r.y);if(depth>-.01){touch.push(r);pen=Math.max(pen,depth)}});
+    p.y+=pen;
+    for(let it=0;it<6;it++)touch.forEach(r=>{
+      const vp=w.clone().cross(r).add(v);if(vp.y>=0)return;
+      if(!it&&vp.y<-2.5)ev.push({floor:-vp.y});
+      const jn=-(1+(!it&&vp.y<-2?(faces===2?.45:.35):0))*vp.y/(1+r.clone().cross(up).lengthSq()/I),J=new V(0,jn,0);
+      const tan=new V(vp.x,0,vp.z),speed=tan.length();
+      if(speed>1e-4){tan.divideScalar(speed);J.addScaledVector(tan,-Math.min(.45*jn,speed/(1+r.clone().cross(tan).lengthSq()/I)))}
+      v.add(J);w.addScaledVector(r.clone().cross(J),1/I);
+    });
+    // コインは床に触れている間、回転を早めに弱めて落ち着かせる
+    if(faces===2&&touch.length){w.multiplyScalar(.965);v.x*=.98;v.z*=.98;
+      // 傾いていたら必ず平らな向きへ倒す（縁で立ったまま止まらないように）
+      const n=up.clone().applyQuaternion(d.mesh.quaternion);
+      w.addScaledVector(n.clone().cross(new V(0,n.y<0?-1:1,0)),90*dt)}
+    if(touch.length&&v.length()<1&&w.length()<2){const k=t>4?.95:.99;v.multiplyScalar(k);w.multiplyScalar(k)}
+    // 時間がたつほど勢いを強く弱めて、回り続けないようにする
+    if((touch.length&&t>2.4)||t>4.5){const k=1-Math.min(.07,(t-2.4)*.025);w.multiplyScalar(k);v.x*=k;v.z*=k}
+    // それでも傾いていれば、下の面が床に着くように軽く倒す
+    if(d.list&&faces!==2&&touch.length&&t>3){const down=new V(0,-1,0);let best=down,max=-2;
+      d.list.forEach(f=>{const n=f.n.clone().applyQuaternion(d.mesh.quaternion);if(-n.y>max){max=-n.y;best=n}});
+      w.addScaledVector(best.clone().cross(down),45*dt)}
+    [["x",count>6?4.3:3.6],["z",count>6?3.8:2.8]].forEach(([k,lim])=>{if(Math.abs(p[k])>lim&&p[k]*v[k]>0){if(Math.abs(v[k])>3)ev.push({at:p.clone(),power:3});v[k]*=-.7;p[k]=Math.sign(p[k])*lim}});
+  });
+  dice.forEach((a,i)=>dice.slice(i+1).forEach(b=>{
+    const n=b.mesh.position.clone().sub(a.mesh.position),len=n.length()||.01,gap=(faces===2?2.4:1.9)-len;if(t>1.2)n.y=0;
+    if(gap<=0)return;n.normalize();
+    a.mesh.position.addScaledVector(n,-gap/2);b.mesh.position.addScaledVector(n,gap/2);
+    const hit=a.vel.clone().sub(b.vel).dot(n);
+    if(hit<=0)return;
+    a.vel.addScaledVector(n,-hit*.9);b.vel.addScaledVector(n,hit*.9);
+    if(hit>2){ev.push({at:a.mesh.position.clone().addScaledVector(n,len/2),power:hit});
+      const spin=new V(n.z,Math.random(),-n.x).multiplyScalar(hit);a.w.add(spin);b.w.sub(spin)}
+  }));
+}
+// 集計（目の数ごとに分けて数える）
+const stats={};
+function showStats(){
+  const s=stats[faces];
+  if(!s){$("sum").textContent=`D${faces} はまだ投げていません`;$("dist").innerHTML="";return}
+  $("sum").innerHTML=`D${faces}：${s.rolls}回投げて ${s.n}個<br>累計 ${s.total}　平均 ${(s.total/s.n).toFixed(2)}（1個あたり）<br>1回の合計の平均 ${(s.total/s.rolls).toFixed(2)}`;
+  if(faces===2)$("sum").textContent=`コイン：${s.rolls}回投げて ${s.n}枚`;
+  const keys=faces<=20?Array.from({length:faces},(_,i)=>i+1):Object.keys(s.hit).map(Number).sort((a,b)=>a-b);
+  const top=Math.max(...Object.values(s.hit));
+  $("dist").innerHTML=keys.map(v=>{const c=s.hit[v]||0;return `<div class="bar"><span>${nm(v)}</span><span><i style="width:${c/top*100}%"></i></span><span>${c}回 ${(c/s.n*100).toFixed(1)}%</span></div>`}).join("");
+}
+function record(values){
+  const s=stats[faces]||(stats[faces]={rolls:0,n:0,total:0,hit:{}});
+  s.rolls++;values.forEach(v=>{s.n++;s.total+=v;s.hit[v]=(s.hit[v]||0)+1});showStats();
+}
+$("clear").onclick=()=>{delete stats[faces];showStats()};
+function reset(){showStats();spinning=false;mode("hold");$("count").textContent=count;$("total").textContent="";build(Array(count).fill(faces===2?1:faces));
+  document.querySelectorAll("#presets button").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.n===faces))}
+function setFaces(n){if(busy)return;faces=Math.min(1000,Math.max(2,Math.floor(n)||6));$("faces").value=faces;reset()}
+function setCount(n){if(busy)return;count=Math.min(10,Math.max(1,n));reset();resize()}
+[2,4,6,8,10,12,20,100].forEach(n=>{const b=document.createElement("button");b.textContent=n===2?"コイン":"D"+n;b.dataset.n=n;b.onclick=()=>setFaces(n);$("presets").append(b)});
+function changeTheme(step){if(busy)return;theme=(theme+step+THEMES.length)%THEMES.length;try{localStorage.setItem("diceTheme",theme)}catch(e){}paint();reset();resize()}
+$("prev").onclick=()=>changeTheme(-1);
+$("next").onclick=()=>changeTheme(1);
+function paint(){document.body.style.background=THEMES[theme].bg;
+  $("pre").textContent=["クリスタル","パール","ゴールド","オニキス","シルバー","ミラー"][theme]}
+paint();
+$("faces").onchange=e=>setFaces(e.target.value);
+$("minus").onclick=()=>setCount(count-1);
+$("plus").onclick=()=>setCount(count+1);
+// 効果音（音声ファイルを使わず、その場で合成）
+let ac,noise,mute=false;const last={};
+try{mute=localStorage.getItem("diceMute")==="1"}catch(e){}
+function audio(){try{
+  if(!ac){ac=new(window.AudioContext||window.webkitAudioContext)();noise=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);
+    const d=noise.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
+  if(ac.state!=="running")ac.resume();
+}catch(e){}}
+function tone(freq,end,vol,len,filter,attack){
+  const t=ac.currentTime,g=ac.createGain();let src;
+  if(filter){src=ac.createBufferSource();src.buffer=noise;const f=ac.createBiquadFilter();f.type="bandpass";f.Q.value=1.5;
+    f.frequency.setValueAtTime(freq,t);f.frequency.exponentialRampToValueAtTime(end,t+len);src.connect(f);f.connect(g)}
+  else{src=ac.createOscillator();src.type="triangle";src.frequency.setValueAtTime(freq,t);src.frequency.exponentialRampToValueAtTime(end,t+len);src.connect(g)}
+  if(attack){g.gain.setValueAtTime(.001,t);g.gain.linearRampToValueAtTime(vol,t+attack)}else g.gain.setValueAtTime(vol,t);
+  g.gain.exponentialRampToValueAtTime(.001,t+len);g.connect(ac.destination);src.start(t,filter?Math.random()*.5:0);src.stop(t+len);
+}
+function snd(type,power=5){
+  if(mute||!ac)return;const now=performance.now();if(now-(last[type]||0)<40)return;last[type]=now;
+  const k=Math.min(1,power/12);
+  if(type==="spin"){const f=350+Math.random()*250;tone(f,f*2.4,.35,.24,true,.1)}
+  if(type==="throw")tone(300,2500,.6,.3,true);
+  if(type==="land"||type==="hit"){
+    // 素材ごとの音。ring=[高さ,音量,長さ] の重なり、tap=当たった瞬間の音の高さ
+    const m=[
+      {ring:[[1500,.35,.14],[3370,.2,.1]],tap:3200},          // クリスタル：澄んだキン
+      {ring:[[900,.55,.06],[2150,.18,.04]],tap:2400},         // パール：丸く軽いコッ
+      {ring:[[520,.45,.24],[1435,.22,.18],[2810,.1,.1]],tap:1800}, // ゴールド：重い金属
+      {ring:[[340,.6,.05],[780,.25,.035]],tap:1300},          // オニキス：硬い石
+      {ring:[[830,.4,.2],[2290,.22,.15],[4480,.1,.08]],tap:2900},   // シルバー：高めの金属
+      {ring:[[1900,.3,.12],[4100,.18,.08]],tap:3600}           // ミラー：硬く澄んだガラス音
+    ][theme];
+    const land=type==="land",pitch=(land?.55:1)*(.94+Math.random()*.12),vol=.35+.65*k;
+    m.ring.forEach(([f,v,len])=>tone(f*pitch,f*pitch*.98,v*vol*(land?.6:1),len*(land?.8:1)));
+    tone(m.tap*pitch,m.tap*pitch*.6,.5*vol,.03,true);
+    if(land)tone(125,55,.7*k,.16);
+  }
+}
+function showMute(){$("mute").textContent=mute?"🔇 音 OFF":"🔊 音 ON"}
+$("mute").onclick=()=>{mute=!mute;try{localStorage.setItem("diceMute",mute?"1":"0")}catch(e){}showMute();audio()};
+showMute();
+// 押している間は回転、離すと投げる。
+// いかさま：タイトルを3回タップするとON（タイトル横に「.」）。ONの時はボタンを押した秒数の目が出る
+let cheat=0,pressed=0,armed=false,taps=[];
+const btn=$("roll"),title=document.querySelector("h1");
+// 「ダイス」の文字を1秒押し続けるとON/OFF
+const die=$("die");let hold;
+die.onpointerdown=e=>{if(e.button)return;die.setPointerCapture(e.pointerId);clearTimeout(hold);
+  hold=setTimeout(()=>{armed=!armed;$("dot").style.visibility=armed?"visible":"hidden"},1000)};
+die.onpointerup=die.onpointercancel=()=>clearTimeout(hold);
+die.oncontextmenu=e=>e.preventDefault();
+function press(){if(busy||spinning)return;audio();pressed=performance.now();throwDice()}
+function release(useCheat){if(!spinning)return;audio();
+  cheat=useCheat&&armed?Math.floor((performance.now()-pressed)/1000):0;throwDice()}
+[btn,$("stage")].forEach(el=>{
+  el.style.touchAction="none";el.style.userSelect=el.style.webkitUserSelect="none";
+  el.onpointerdown=e=>{if(e.button)return;el.setPointerCapture(e.pointerId);press()};
+  el.onpointerup=()=>release(el===btn);
+  el.onpointercancel=()=>{if(spinning)reset()};
+  el.oncontextmenu=e=>e.preventDefault();
+});
+const isKey=e=>e.code==="Space"&&(e.target===btn||!/BUTTON|INPUT/.test(e.target.tagName));
+addEventListener("keydown",e=>{if(isKey(e)){e.preventDefault();if(!e.repeat)press()}});
+addEventListener("keyup",e=>{if(isKey(e)){e.preventDefault();release(false)}});
+addEventListener("resize",resize);
+// 全画面表示（対応していない端末では、画面いっぱいの表示に切り替える）
+function setFull(on){document.body.classList.toggle("full",on);$("full").textContent=on?"✕ 戻る":"⛶ 全画面";resize();scrollTo(0,0)}
+$("full").onclick=()=>{const on=!document.body.classList.contains("full");setFull(on);
+  try{const r=on?document.documentElement.requestFullscreen?.():document.fullscreenElement&&document.exitFullscreen();r&&r.catch(()=>{})}catch(e){}};
+document.addEventListener("fullscreenchange",()=>{if(!document.fullscreenElement)setFull(false)});
+reset();resize();
+</script>
+</body>
+</html>
