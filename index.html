@@ -55,6 +55,12 @@ h1{min-width:8.5em;font-size:1.1rem}
 input{width:72px}
 .step{display:flex;align-items:center;gap:6px}
 .step button{min-width:42px;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#hint.charge{animation:sink 2.8s linear forwards,shake .09s linear .2s infinite}
+#hint.pop{animation:pop .5s cubic-bezier(.1,.8,.3,1) forwards}
+@keyframes sink{0%{translate:0 0}12%{translate:0 17px}30%{translate:0 24px}55%{translate:0 29px}100%{translate:0 34px}}
+@keyframes shake{0%,100%{transform:translate(-2px,0) scale(.95)}50%{transform:translate(2px,1px) scale(.95)}}
+@keyframes pop{0%{translate:0 var(--y,24px);transform:scale(.95);opacity:1}55%{translate:0 -4px;transform:scale(1.2);opacity:1}100%{translate:0 -10px;transform:scale(1.25);opacity:0}}
+@media(prefers-reduced-motion:reduce){#hint.charge,#hint.pop{animation:none}#hint.pop{opacity:0}}
 </style>
 </head>
 <body>
@@ -84,12 +90,17 @@ if(!THEMES[theme])theme=0;
 let faces=6,count=2,dice=[],busy=false,spinning=false,spinId=0;
 const holdPos=i=>new V((i%2?1:-1)*(count>6&&Math.floor(i/2)%2?1.1:3),2.5+Math.floor(i/(count>6?4:2))*1.4,2.5);
 // 1回目の操作：宙に浮かせて回す
+let spinStart=0;
 function mode(m){
   $("roll").textContent=m==="release"?"RELEASE":"HOLD";
-  $("hint").innerHTML=m==="fly"?"":m==="release"?"RELEASE<span>▲</span>":"HOLD<span>▼</span>";
+  const h=$("hint");
+  // 離した時は、沈んだ位置から跳ね上げる
+  if(m==="fly")h.style.setProperty("--y",(parseFloat((getComputedStyle(h).translate||"").split(" ")[1])||0)+"px");
+  h.innerHTML=m==="fly"?"RELEASE<span>▲</span>":m==="release"?"RELEASE<span>▼</span>":"HOLD<span>▼</span>";
+  h.className=m==="release"?"charge":m==="fly"?"pop":"";
 }
 function startSpin(){
-  spinning=true;const id=++spinId;
+  spinning=true;spinStart=performance.now();const id=++spinId;
   mode("release");$("total").textContent="";
   build(Array(count).fill(faces===2?1:faces));
   const t0=performance.now();let tick=0;
@@ -255,6 +266,11 @@ function throwDice(){
     d.vel=new V(-side*(6+jitter(3)),2+jitter(2),-5+jitter(3));
     d.w=new V(jitter(30),jitter(30),jitter(30));
     if(faces===2){d.vel.x*=.55;d.vel.z*=.55;d.vel.y=16+jitter(2);d.w.set(30+jitter(8),jitter(2),jitter(4))}});
+  // 溜めた時間（3秒で最大）に応じて、勢い・高さ・回転を変える
+  const power=Math.min(1,(performance.now()-spinStart)/3000);
+  dice.forEach(d=>{const move=.4+power*1.2;d.vel.x*=move;d.vel.z*=move;
+    if(faces===2)d.vel.y*=.75+power*.4;else d.vel.y+=power*7-1;
+    d.w.multiplyScalar(.65+power*.8)});
   // 先に動きを計算して、上を向く面に出目が来るよう数字を配置してから再生する
   const dt=1/120,frames=[],hits=[];
   dice.forEach((d,n)=>{if(held[n])d.mesh.quaternion.copy(held[n])});
@@ -433,6 +449,14 @@ function snd(type,power=5){
       {ring:[[430,.6,.07],[985,.22,.05]],tap:1500}            // ルーン：古い石の重いコトッ
     ][theme];
     const land=type==="land",pitch=(land?.55:1)*(.94+Math.random()*.12),vol=.35+.65*k;
+    // ルーン：碁石の音。着地は木の盤に打つ「パチッ」、ぶつかると石どうしの「カチッ」
+    if(theme===6){
+      const q=.95+Math.random()*.1;
+      tone(3600*q,3000*q,1.4*vol,.012,true);
+      if(land){tone(1250*q,1180*q,.75*vol,.045);tone(520*q,430*q,.55*vol,.06);tone(900*q,700*q,.6*vol,.03,true)}
+      else{tone(2350*q,2300*q,.6*vol,.04);tone(3900*q,3850*q,.25*vol,.025)}
+      return;
+    }
     m.ring.forEach(([f,v,len])=>tone(f*pitch,f*pitch*.98,v*vol*(land?.6:1),len*(land?.8:1)));
     tone(m.tap*pitch,m.tap*pitch*.6,.5*vol,.03,true);
     if(land)tone(125,55,.7*k,.16);
